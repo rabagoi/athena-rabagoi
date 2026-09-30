@@ -3,8 +3,11 @@
 #include<cmath>
 #include<fstream>
 
+// Set up N_PARTICLES if not previously defined in a pgen
+#ifndef N_PARTICLES
+    #define N_PARTICLES 1
+#endif
 
-#define N_PARTICLES 3
 #define N_EQ 6
 #define G 1.0
 

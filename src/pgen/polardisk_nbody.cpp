@@ -38,6 +38,7 @@ python configure.py --prob=polardisk --coord=spherical_polar --nghost=3 -mpi [hd
 #include "../hydro/hydro_diffusion/hydro_diffusion.hpp"    // For alpha viscosity
 
 // Add gravitational masses
+#define N_PARTICLES 3
 #include "../nbody_grav.hpp"
 
 

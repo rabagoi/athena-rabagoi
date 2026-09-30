@@ -43,7 +43,9 @@ TODO:
 #include "../hydro/hydro_diffusion/hydro_diffusion.hpp"  // Alpha viscosity
 
 // Gravitational mass header
-#include "../Binary.hpp"
+#define N_PARTICLES 2
+//#include "../Binary.hpp"
+#include "../nbody_grav.hpp"
 
 static void GetCylCoord(Coordinates *pco,Real &rad,Real &phi,Real &z,int i,int j,int k);
 static Real DenProfileCyl(const Real rad, const Real phi, const Real z);
