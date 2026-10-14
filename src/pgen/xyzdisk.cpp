@@ -53,6 +53,8 @@ static Real PoverR(const Real rad, const Real phi, const Real z);
 static Real PoverRBinary(const Real rad, const Real phi, const Real z);
 static void VelProfileCyl(const Real rad, const Real phi, const Real z,
   Real &v1, Real &v2, Real &v3);
+static void VelProfileBinary(const Real rad, const Real phi, const Real z,
+                          Real &v1, Real &v2, Real &v3);
 
 
 // Alpha viscosity function
@@ -379,7 +381,8 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
       GetCylCoord(pcoord,rad,phi,z,i,j,k); // convert to cylindrical coordinates
       // compute initial conditions in cylindrical coordinates
       phydro->u(IDN,k,j,i) = DenProfileCyl(rad,phi,z);
-      VelProfileCyl(rad,phi,z,v1,v2,v3);
+      //VelProfileCyl(rad,phi,z,v1,v2,v3);
+      VelProfileBinary(rad,phi,z,v1,v2,v3);
 
       phydro->u(IM1,k,j,i) = phydro->u(IDN,k,j,i)*v1;
       phydro->u(IM2,k,j,i) = phydro->u(IDN,k,j,i)*v2;
@@ -520,6 +523,91 @@ static void VelProfileCyl(const Real rad, const Real phi, const Real z,
   //           - pslope*rad/std::sqrt(rad*rad+z*z);
   vel = std::sqrt(1.0/r)*std::sqrt(vel);
   //vel = std::sqrt(gm0/rad)*std::sqrt(vel);
+  if (COORDINATE_SYSTEM == "cartesian") {
+    v1=-1*vel*sin(phi);
+    v2=vel*cos(phi)*cos(disk_inc);
+    v3=vel*cos(phi)*sin(disk_inc);
+    //v1=-1*vel*sin(phi);
+    //v2=vel*cos(phi);
+    //v3=0.0;
+  } else if (COORDINATE_SYSTEM == "cylindrical") {
+    v1=0.0;
+    v2=vel;
+    v3=0.0;
+  } else if (COORDINATE_SYSTEM == "spherical_polar") {
+    v1=0.0;
+    v2=0.0;
+    v3=vel;
+  }
+  return;
+}
+
+
+//----------------------------------------------------------------------------------------
+//! \f  computes rotational velocity in binary-centric coordinates
+//      Uses pressure gradients to compute the rotational velocity
+
+static void VelProfileBinary(const Real rad, const Real phi, const Real z,
+                          Real &v1, Real &v2, Real &v3) {
+
+  // Real r = std::max(rad, xcut);	// Maximum of cylindrical radius and the minimum radial mesh
+  Real R = std::sqrt(rad*rad+z*z);  // Spherical radius
+  Real th = acos(z/R);          // Spherical polar angle
+  Real dR = 0.01*R;
+  Real dth = 0.01*PI;
+
+  // cartesian coordinates
+  Real x = rad*cos(phi);
+  Real y = rad*sin(phi);
+
+  // Trig functions of th, phi, and inc
+  Real sinth = sin(th);
+  Real costh = cos(th);
+  Real sinphi = sin(phi);
+  Real cosphi = cos(phi);
+  Real sininc = sin(disk_inc);
+  Real cosinc = cos(disk_inc);
+
+  // Calculate differential quantities in R and theta for pressure gradient
+  Real radp = (R+dR)*sinth;
+  Real radm = (R-dR)*sinth;
+  Real zp   = (R+dR)*costh;
+  Real zm   = (R-dR)*costh;
+
+  Real sinthp = sin(th+dth);
+  Real costhp = cos(th+dth);
+  Real sinthm = sin(th-dth);
+  Real costhm = cos(th-dth);
+
+  // Calculate minimum distance to stars
+  Real dmin = SIZE_MAX;
+  for (int i=0; i<N_PARTICLES; i++)
+  {
+    Particle pn = ParticleList[i];
+    Real dx = x-pn.x;
+    Real dy = y-pn.y;
+    Real dz = z-pn.z;
+    Real d = std::sqrt(dx*dx + dy*dy + dz*dz);
+
+    dmin = std::min(dmin, d);
+  }
+
+  // Calculate pressure gradient
+  Real dpdR = (PoverRBinary(radp,phi,zp)*DenProfileCyl(radp,phi,zp) - PoverRBinary(radm,phi,zm)*DenProfileCyl(radm,phi,zm)) * (sinth/(2.0*dR))
+  + (PoverRBinary(rad*sinthp,phi,z*costhp)*DenProfileCyl(rad*sinthp,phi,z*costhp) - PoverRBinary(rad*sinthm,phi,z*costhm)*DenProfileCyl(rad*sinthm,phi,z*costhm)) * costh/(2.0*R*dth);
+
+  // Calculate the total velocity magnitude, as the sum of the Keplerian term and the contribution from pressure gradients.
+  // Note that first term should has an implicit GM = 1
+  //Real vel = std::sqrt(std::max(1.0*rad*rad/R/R/R + rad/DenProfileCyl(rad,phi,z)*dpdR, 0.0));
+  Real vel = std::sqrt(std::max(1.0*rad*rad/dmin/dmin/dmin + rad/DenProfileCyl(rad,phi,z)*dpdR, 0.0));
+
+  /*
+  // Lower the velocity in regions close to the pole of rotation.
+  if (den <=(1.0+amp)*rho_floor(rad, phi, z)) {
+    vel = std::sqrt(1.0*rad*rad/R/R/R);
+  }
+  */
+
   if (COORDINATE_SYSTEM == "cartesian") {
     v1=-1*vel*sin(phi);
     v2=vel*cos(phi)*cos(disk_inc);
@@ -779,7 +867,8 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           // Only apply damping zone to regions > 8 times the binary radius
           if (r_sph > Rdamp_in) {
             Real rho_0 = DenProfileCyl(rad,phi,z);
-            VelProfileCyl(rad,phi,z,v1,v2,v3);
+            //VelProfileCyl(rad,phi,z,v1,v2,v3);
+            VelProfileBinary(rad,phi,z,v1,v2,v3);
             //Real Fdamp = 0.0, Fdamp_r = 0.0, Fdamp_th = 0.0;
 
             // Set Fdamp as the maximum of the damping values in the radial and theta directions.
