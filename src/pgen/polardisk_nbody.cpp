@@ -736,6 +736,8 @@ static void VelProfileCyl(const Real rad, const Real phi, const Real z,
   Real dpdR = (PoverRSph(R+dR,th,phi)*DenProfileSph(R+dR,th,phi) - PoverRSph(R-dR,th,phi)*DenProfileSph(R-dR,th,phi))/2./dR*sinth
     + (PoverRSph(R,th+dth,phi)*DenProfileSph(R,th+dth,phi) - PoverRSph(R,th-dth,phi)*DenProfileSph(R,th-dth,phi))/2./dth*costh/R;
 
+  // Calculate the total velocity magnitude, as the sum of the Keplerian term and the contribution from pressure gradients.
+  // Note that first term should has an implicit GM = 1
   Real vel = std::sqrt(std::max(1.0*rad*rad/R/R/R + rad/DenProfileSph(R,th,phi)*dpdR, 0.0));
 
   // Lower the velocity in regions close to the pole of rotation.
