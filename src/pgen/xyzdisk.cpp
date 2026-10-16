@@ -86,6 +86,7 @@ void DiskOuterX3(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 // problem parameters which are useful to make global to this file
 static Real gm0, r0, rho0, dslope, p0_over_r0, pslope, gamma_gas;
 static Real dfloor;
+static Real rho_floor0, rho_floor_slope;
 static Real rin_mu, rin_sigma;
 static Real rout_mu, rout_sigma;
 static Real alpha;
@@ -141,6 +142,10 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   // Get parameters for initial density and velocity
   rho0 = pin->GetReal("problem","rho0");
   dslope = pin->GetOrAddReal("problem","dslope",0.0);
+
+  // Density floor
+  rho_floor0 = pin->GetOrAddReal("problem", "rho_floor0", pow(10,-5));
+  rho_floor_slope = pin->GetOrAddReal("problem", "rho_floor_slope", 0.0);
 
   // Get parameters of initial pressure and cooling parameters
   if (NON_BAROTROPIC_EOS) {
@@ -338,17 +343,41 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
   int nx1 = ie - is + 1 + 2*NGHOST;
   int nx2 = je - js + 1 + 2*NGHOST;
   int nx3 = ke - ks + 1 + 2*NGHOST;
-  AllocateRealUserMeshBlockDataField(3);
+  AllocateRealUserMeshBlockDataField(4);
+  //for (int n=0; n<6; ++n)
+  //  ruser_meshblock_data[n].NewAthenaArray(nx3, nx2, nx1);
+
   ruser_meshblock_data[0].NewAthenaArray(nx3, nx2, nx1);
   ruser_meshblock_data[1].NewAthenaArray(nx3, nx2, nx1);
   ruser_meshblock_data[2].NewAthenaArray(nx3, nx2, nx1);
+  ruser_meshblock_data[3].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[4].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[5].NewAthenaArray(nx3, nx2, nx1);
+
+  Real rad, phi, z;
+  Real v1, v2, v3;
+
+
+  // Set initial data
+  // TODO: Rewrite loops to run from is -> ie, etc. instead of 0 to nx1
 
   for (int k=0; k<nx3; ++k) {
     for (int j=0; j<nx2; ++j) {
       for (int i=0; i<nx1; ++i) {
-        for(int n=0; n<3; ++n) {
+        // Default debug data: sum of array indices
+        for(int n=0; n<4; ++n) {
           ruser_meshblock_data[n](k,j,i) = 10*(n+1) + i+j+k;
         }
+
+        // Save initial density and velocity data for damping
+        GetCylCoord(pcoord,rad,phi,z,is+i,js+j,ks+k);
+        VelProfileBinary(pcoord,rad,phi,z,v1,v2,v3);
+
+        ruser_meshblock_data[0](k,j,i) = DenProfileCyl(rad,phi,z);
+        ruser_meshblock_data[1](k,j,i) = v1;
+        ruser_meshblock_data[2](k,j,i) = v2;
+        ruser_meshblock_data[3](k,j,i) = v3;
+        //ruser_meshblock_data[3](k,j,i) = DenProfileCyl(rad,phi,z);
       }
     }
   }
@@ -361,7 +390,7 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
     printf("USER MESHBLOCK DATA (0): %f\n", ruser_meshblock_data[0](0,0,0));
   }
   // enroll user output variables
-  AllocateUserOutputVariables(3);
+  AllocateUserOutputVariables(4);
 }
 
 
@@ -459,6 +488,17 @@ static Real DenProfileCyl(const Real rad, const Real phi, const Real z) {
 }
 
 //----------------------------------------------------------------------------------------
+//!\f: Spherical density floor
+//
+static Real rho_floor(const Real rad, const Real phi, const Real z)
+{
+  // Simple density floor
+  Real rhofloor=rho_floor0*pow(std::sqrt(rad*rad+z*z)/r0, rho_floor_slope);
+  return std::max(rhofloor, dfloor);
+}
+
+
+//----------------------------------------------------------------------------------------
 //! \f  computes pressure/density in cylindrical coordinates
 
 static Real PoverR(const Real rad, const Real phi, const Real z) {
@@ -524,7 +564,7 @@ static void VelProfileCyl(const Real rad, const Real phi, const Real z,
   vel = std::sqrt(1.0/r)*std::sqrt(vel);
   //vel = std::sqrt(gm0/rad)*std::sqrt(vel);
   if (COORDINATE_SYSTEM == "cartesian") {
-    v1=-1*vel*sin(phi);
+    v1=-1.0*vel*sin(phi);
     v2=vel*cos(phi)*cos(disk_inc);
     v3=vel*cos(phi)*sin(disk_inc);
     //v1=-1*vel*sin(phi);
@@ -594,22 +634,23 @@ static void VelProfileBinary(const Real rad, const Real phi, const Real z,
 
   // Calculate pressure gradient
   Real dpdR = (PoverRBinary(radp,phi,zp)*DenProfileCyl(radp,phi,zp) - PoverRBinary(radm,phi,zm)*DenProfileCyl(radm,phi,zm)) * (sinth/(2.0*dR))
-  + (PoverRBinary(rad*sinthp,phi,z*costhp)*DenProfileCyl(rad*sinthp,phi,z*costhp) - PoverRBinary(rad*sinthm,phi,z*costhm)*DenProfileCyl(rad*sinthm,phi,z*costhm)) * costh/(2.0*R*dth);
+  + (PoverRBinary(R*sinthp,phi,R*costhp)*DenProfileCyl(R*sinthp,phi,R*costhp) - PoverRBinary(R*sinthm,phi,R*costhm)*DenProfileCyl(R*sinthm,phi,R*costhm)) * costh/(2.0*R*dth);
 
   // Calculate the total velocity magnitude, as the sum of the Keplerian term and the contribution from pressure gradients.
   // Note that first term should has an implicit GM = 1
+  Real vel = std::sqrt(std::max(1.0*rad*rad/R/R/R, 0.0));
   //Real vel = std::sqrt(std::max(1.0*rad*rad/R/R/R + rad/DenProfileCyl(rad,phi,z)*dpdR, 0.0));
-  Real vel = std::sqrt(std::max(1.0*rad*rad/dmin/dmin/dmin + rad/DenProfileCyl(rad,phi,z)*dpdR, 0.0));
+  //Real vel = std::sqrt(std::max(1.0*rad*rad/dmin/dmin/dmin + rad/DenProfileCyl(rad,phi,z)*dpdR, 0.0));
 
   /*
   // Lower the velocity in regions close to the pole of rotation.
-  if (den <=(1.0+amp)*rho_floor(rad, phi, z)) {
-    vel = std::sqrt(1.0*rad*rad/R/R/R);
+  if (IDN() <=(1.0+amp)*rho_floor(rad, phi, z)) {
+    vel = std::sqrt(1.0*rad*rad/dmin/dmin/dmin);
   }
   */
 
   if (COORDINATE_SYSTEM == "cartesian") {
-    v1=-1*vel*sin(phi);
+    v1=-1.0*vel*sin(phi);
     v2=vel*cos(phi)*cos(disk_inc);
     v3=vel*cos(phi)*sin(disk_inc);
     //v1=-1*vel*sin(phi);
@@ -866,9 +907,13 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
 
           // Only apply damping zone to regions > 8 times the binary radius
           if (r_sph > Rdamp_in) {
-            Real rho_0 = DenProfileCyl(rad,phi,z);
+            //Real rho_0 = DenProfileCyl(rad,phi,z);
             //VelProfileCyl(rad,phi,z,v1,v2,v3);
-            VelProfileBinary(rad,phi,z,v1,v2,v3);
+            //VelProfileBinary(pmb->pcoord,rad,phi,z,v1,v2,v3);
+            Real rho_0 = pmb->ruser_meshblock_data[0](k,j,i);
+            v1 = pmb->ruser_meshblock_data[1](k,j,i);
+            v2 = pmb->ruser_meshblock_data[2](k,j,i);
+            v3 = pmb->ruser_meshblock_data[3](k,j,i);
             //Real Fdamp = 0.0, Fdamp_r = 0.0, Fdamp_th = 0.0;
 
             // Set Fdamp as the maximum of the damping values in the radial and theta directions.
@@ -914,9 +959,9 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         }  // End of damping block
         
         // USER DATA DEBUG: Record data to user arrays for output (after updating values)
-        pmb->ruser_meshblock_data[0](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = r;
-        pmb->ruser_meshblock_data[1](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = p_over_r;
-        pmb->ruser_meshblock_data[2](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = Facc;
+        //pmb->ruser_meshblock_data[4](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = r;
+        //pmb->ruser_meshblock_data[5](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = p_over_r;
+        //pmb->ruser_meshblock_data[2](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = Facc;
 
         //pmb->ruser_meshblock_data[0](k,j,i) = r;
         //pmb->ruser_meshblock_data[1](k,j,i) = Fdamp;
@@ -1202,7 +1247,7 @@ void MeshBlock::UserWorkBeforeOutput(ParameterInput *pin) {
   int nx3 = ke - ks;
 
   // Iterate over cells and output variables, transfer data from user meshblock to output variable array
-  for (int n=0; n<3; ++n)
+  for (int n=0; n<4; ++n)
   {
     for (int k=0; k<=nx3; ++k)
     {
