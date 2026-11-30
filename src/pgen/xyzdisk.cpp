@@ -114,6 +114,9 @@ static Real r_csd;
 static Real box_x, box_y, box_z;
 static bool Is2DSim;
 
+// Number of user variables.  If damping is enabled, at least 4 are needed
+static int n_uov;
+
 // Initial particle array
 Particle ParticleList[N_PARTICLES] = {
     Particle(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
@@ -230,6 +233,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 
   Is2DSim = (mesh_size.nx3 == 1 ? true : false);
 
+  // Set number of user variables
+  n_uov = 6;
+
   // Enroll user functions
   if (alpha > 0.0) {
     EnrollViscosityCoefficient(AlphaViscosity);
@@ -300,6 +306,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
     printf("\n");
   
   
+    // Lambda function for printing bools
+    //std::string pb = [] (bool b) {b ? "ON" : "OFF"; };
+
     printf("======== Binary System Parameters ======\n");
     printf("Masses: %f %f\n", M1, M2);
     printf("Bin. Separation  : %f\n", bin_a);
@@ -314,16 +323,16 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
     printf("Disk Incl.   :   %f\n", disk_inc);
 
     printf("======== Source Terms ======\n");
-    printf("Cooling      :   %d\n", cooling);
-    printf("Binary Grav  :   %d\n", grav);
-    printf("Damping      :   %d\n", damping);
-    printf("Accretion    :   %d\n", accreting);
+    printf("Cooling      :   %d\n", cooling );
+    printf("Binary Grav  :   %d\n", grav );
+    printf("Damping      :   %d\n", damping );
+    printf("Accretion    :   %d\n", accreting );
 
     printf("======= AMR Parameters =======\n");
-    printf("2D Sim?      :   %d\n", Is2DSim);
+    printf("2D Sim?      :   %d\n", Is2DSim );
 
     printf("============ Debug ===========\n");
-    printf("Debug Msg?   :   %d\n", debugmsg);
+    printf("Debug Msg?   :   %d\n", debugmsg );
 
   }
 
@@ -343,14 +352,14 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
   int nx1 = ie - is + 1 + 2*NGHOST;
   int nx2 = je - js + 1 + 2*NGHOST;
   int nx3 = ke - ks + 1 + 2*NGHOST;
-  AllocateRealUserMeshBlockDataField(4);
-  //for (int n=0; n<6; ++n)
-  //  ruser_meshblock_data[n].NewAthenaArray(nx3, nx2, nx1);
+  AllocateRealUserMeshBlockDataField(n_uov);
+  for (int n=0; n<n_uov; ++n)
+    ruser_meshblock_data[n].NewAthenaArray(nx3, nx2, nx1);
 
-  ruser_meshblock_data[0].NewAthenaArray(nx3, nx2, nx1);
-  ruser_meshblock_data[1].NewAthenaArray(nx3, nx2, nx1);
-  ruser_meshblock_data[2].NewAthenaArray(nx3, nx2, nx1);
-  ruser_meshblock_data[3].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[0].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[1].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[2].NewAthenaArray(nx3, nx2, nx1);
+  //ruser_meshblock_data[3].NewAthenaArray(nx3, nx2, nx1);
   //ruser_meshblock_data[4].NewAthenaArray(nx3, nx2, nx1);
   //ruser_meshblock_data[5].NewAthenaArray(nx3, nx2, nx1);
 
@@ -364,19 +373,23 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
   for (int k=0; k<nx3; ++k) {
     for (int j=0; j<nx2; ++j) {
       for (int i=0; i<nx1; ++i) {
-        // Default debug data: sum of array indices
-        for(int n=0; n<4; ++n) {
-          ruser_meshblock_data[n](k,j,i) = 10*(n+1) + i+j+k;
+        // Default debug data: Regular patterning for visual recognition
+        for(int n=0; n<n_uov; ++n) {
+          //ruser_meshblock_data[n](k,j,i) = 10*(n+1) + i+j+k;
+          ruser_meshblock_data[n](k,j,i) = (i+j+k)%8;
         }
 
         // Save initial density and velocity data for damping
         GetCylCoord(pcoord,rad,phi,z,is+i,js+j,ks+k);
-        VelProfileBinary(pcoord,rad,phi,z,v1,v2,v3);
+        VelProfileBinary(rad,phi,z,v1,v2,v3);
 
         ruser_meshblock_data[0](k,j,i) = DenProfileCyl(rad,phi,z);
         ruser_meshblock_data[1](k,j,i) = v1;
         ruser_meshblock_data[2](k,j,i) = v2;
         ruser_meshblock_data[3](k,j,i) = v3;
+
+        ruser_meshblock_data[4](k,j,i) = 0.0;
+        //ruser_meshblock_data[5](k,j,i) = 0.0;
         //ruser_meshblock_data[3](k,j,i) = DenProfileCyl(rad,phi,z);
       }
     }
@@ -390,7 +403,7 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
     printf("USER MESHBLOCK DATA (0): %f\n", ruser_meshblock_data[0](0,0,0));
   }
   // enroll user output variables
-  AllocateUserOutputVariables(4);
+  AllocateUserOutputVariables(n_uov);
 }
 
 
@@ -726,6 +739,14 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         Real p_over_r = PoverRBinary(r,phi,z);
         //Real p_over_r = PoverR(r,phi,z);
 
+        Real drho = 0.0;
+        Real dm1 = 0.0;
+        Real dm2 = 0.0;
+        Real dm3 = 0.0;
+        Real dE = 0.0;
+
+
+
         Real Facc = 0.0;
         Real Fdamp = 0.0;
 
@@ -825,14 +846,25 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         src[IM2] = dt*prim(IDN,k,j,i)*ax2;
         src[IM3] = dt*prim(IDN,k,j,i)*ax3;
 
-        cons(IM1,k,j,i) += src[IM1];
-        cons(IM2,k,j,i) += src[IM2];
-        cons(IM3,k,j,i) += src[IM3];
+        //cons(IM1,k,j,i) += src[IM1];
+        //cons(IM2,k,j,i) += src[IM2];
+        //cons(IM3,k,j,i) += src[IM3];
 
         // Update the gas energy
+        //if (NON_BAROTROPIC_EOS) {
+        //  src[IEN] = src[IM1]*prim(IM1,k,j,i) + src[IM2]*prim(IM2,k,j,i) + src[IM3]*prim(IM3,k,j,i);
+        //  cons(IEN,k,j,i) += src[IEN];
+        //}
+
+
+        dm1 += prim(IDN,k,j,i)*ax1;
+        dm2 += prim(IDN,k,j,i)*ax2;
+        dm3 += prim(IDN,k,j,i)*ax3;
+
         if (NON_BAROTROPIC_EOS) {
           src[IEN] = src[IM1]*prim(IM1,k,j,i) + src[IM2]*prim(IM2,k,j,i) + src[IM3]*prim(IM3,k,j,i);
-          cons(IEN,k,j,i) += src[IEN];
+          dE += prim(IDN,k,j,i)*prim(IM1,k,j,i)*ax1 + prim(IDN,k,j,i)*prim(IM2,k,j,i)*ax2 + prim(IDN,k,j,i)*prim(IM3,k,j,i)*ax3;
+        //  cons(IEN,k,j,i) += src[IEN];
         }
 
 
@@ -847,12 +879,16 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             Facc = 1.0;
             // Mass removal timescale, t_rem = 2*d^2/(3*nu)
             //Real t_rem = 2.0*rs*rs*std::sqrt(1.0/r/r/r)/alpha/p_over_r/3.0;
-            Real t_rem = 1.0;
-            Real drho = cons(IDN,k,j,i)/t_rem;
+
+            //Real t_rem = 1.0;
+            //Real drho = cons(IDN,k,j,i)/t_rem;
+
+            Real t_acc = 2.0*rs*rs*std::sqrt(1.0/r/r/r)/alpha/p_over_r/3.0;
+            drho += -1.0*cons(IDN,k,j,i)/t_acc;
 
             // Update gas density
-            cons(IDN,k,j,i) -= (dt/t_rem)*drho;
-            cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
+            //cons(IDN,k,j,i) -= (dt/t_rem)*drho;
+            //cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
           }
         }
 
@@ -879,11 +915,18 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           // Real pres_over_r = E_int*(gamma_gas-1.0)/cons(IDN,k,j,i);
           //Real dtr = std::max(Tc*2.0*PI/std::sqrt(gm0/rad/rad/rad), dt);   // Cooling with orbital distance Rcyl
           // Real dtr = std::max(Tc*2.0*PI/std::sqrt(1.0/r/r/r), dt);        // Cooling with orbital distance Rsph
-          Real dtr = std::max(Tc*2.0*PI/std::sqrt(1.0/dmin/dmin/dmin), dt);  // Cooling with min. orbtial distance min(Rsph1, Rsph2)
-          Real dE = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
+          Real dtcool = std::max(Tc*2.0*PI/std::sqrt(1.0/dmin/dmin/dmin), dt);  // Cooling with min. orbtial distance min(Rsph1, Rsph2)
+          //Real dE = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
+
           
           // Update the gas energy by a fraction of dE, determined by the fraction dt/dtr.
-          cons(IEN,k,j,i) -= (dt/dtr)*dE;
+          //cons(IEN,k,j,i) -= (dt/dtr)*dE;
+          Real dEcool = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
+          dE += dEcool/dtcool;
+
+
+          //pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = (dt/dtr)*dE;
+          pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = dEcool;
 
         } // End of cooling block
 
@@ -904,6 +947,9 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             r_sph = x1;
             th = x2;
           }
+
+          // Add a factor to damp out low density regions
+          Fdamp = std::max(Fdamp, 10.0*dfloor/cons(IDN,k,j,i) );
 
           // Only apply damping zone to regions > 8 times the binary radius
           if (r_sph > Rdamp_in) {
@@ -929,10 +975,16 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             
             // Calculate the change in hydro quantities as
             // du = u-u_0
-            Real drho = cons(IDN,k,j,i)-rho_0;
-            Real dm1 =  cons(IM1,k,j,i)-rho_0*v1;
-            Real dm2 =  cons(IM2,k,j,i)-rho_0*v2;
-            Real dm3 =  cons(IM3,k,j,i)-rho_0*v3;
+            //Real drho = cons(IDN,k,j,i)-rho_0;
+            //Real dm1 =  cons(IM1,k,j,i)-rho_0*v1;
+            //Real dm2 =  cons(IM2,k,j,i)-rho_0*v2;
+            //Real dm3 =  cons(IM3,k,j,i)-rho_0*v3;
+
+            Real drhodamp = cons(IDN,k,j,i)-rho_0;
+            Real dm1damp =  cons(IM1,k,j,i)-rho_0*v1;
+            Real dm2damp =  cons(IM2,k,j,i)-rho_0*v2;
+            Real dm3damp =  cons(IM3,k,j,i)-rho_0*v3;
+
             //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) 
                   //  + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i) 
                   //  - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
@@ -940,31 +992,58 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             // Update the conserved variables
             // u = u - du
             
-            cons(IDN,k,j,i) -= (dt/dtdamp)*drho*Fdamp;
-            cons(IM1,k,j,i) -= (dt/dtdamp)*dm1*Fdamp;
-            cons(IM2,k,j,i) -= (dt/dtdamp)*dm2*Fdamp;
-            cons(IM3,k,j,i) -= (dt/dtdamp)*dm3*Fdamp;
+            //cons(IDN,k,j,i) -= (dt/dtdamp)*drho*Fdamp;
+            //cons(IM1,k,j,i) -= (dt/dtdamp)*dm1*Fdamp;
+            //cons(IM2,k,j,i) -= (dt/dtdamp)*dm2*Fdamp;
+            //cons(IM3,k,j,i) -= (dt/dtdamp)*dm3*Fdamp;
 
-            Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) 
+            //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
+            //        + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i);
+            Real dEdamp =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
                     + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i);
+
                     //- p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
             //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) 
             //        + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i) 
             //        - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
 
-            cons(IEN,k,j,i) -= (dt/dtdamp)*dE*Fdamp;
+            //cons(IEN,k,j,i) -= (dt/dtdamp)*dE*Fdamp;
+
+
+            //drho += -1.0*(cons(IDN,k,j,i)-rho_0)*Fdamp/dtdamp;
+            drho += -1.0*drhodamp*Fdamp/dtdamp;
+            dm1 += -1.0*dm1damp*Fdamp/dtdamp;
+            dm2 += -1.0*dm2damp*Fdamp/dtdamp;
+            dm3 += -1.0*dm3damp*Fdamp/dtdamp;
+            dE += -1.0*dEdamp*Fdamp/dtdamp;
                   
           }
 
         }  // End of damping block
         
+        // Update source variables
+
+        // density
+        cons(IDN,k,j,i) += dt*drho;
+        cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
+
+        // momentum
+        cons(IM1,k,j,i) += dt*dm1;
+        cons(IM2,k,j,i) += dt*dm2;
+        cons(IM3,k,j,i) += dt*dm3;
+
+        // energy
+        cons(IEN,k,j,i) += dt*dE;
+
+
+
         // USER DATA DEBUG: Record data to user arrays for output (after updating values)
         //pmb->ruser_meshblock_data[4](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = r;
         //pmb->ruser_meshblock_data[5](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = p_over_r;
         //pmb->ruser_meshblock_data[2](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = Facc;
 
         //pmb->ruser_meshblock_data[0](k,j,i) = r;
-        //pmb->ruser_meshblock_data[1](k,j,i) = Fdamp;
+        pmb->ruser_meshblock_data[4](k-pmb->ks,j-pmb->js,i-pmb->is) = Fdamp;
         //pmb->ruser_meshblock_data[2](k,j,i) = Facc;
         
         
@@ -1247,7 +1326,7 @@ void MeshBlock::UserWorkBeforeOutput(ParameterInput *pin) {
   int nx3 = ke - ks;
 
   // Iterate over cells and output variables, transfer data from user meshblock to output variable array
-  for (int n=0; n<4; ++n)
+  for (int n=0; n<n_uov; ++n)
   {
     for (int k=0; k<=nx3; ++k)
     {
