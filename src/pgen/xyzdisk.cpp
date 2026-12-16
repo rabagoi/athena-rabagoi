@@ -13,8 +13,9 @@ python configure.py --prob=xyzdisk --coord=<cartesian,spherical_polar> -mpi -hdf
 
 TODO:
 |/| Redo POverRBinary function
+ +----|X| Try Farris+ (2014) setup for POverRBinary
 | | Check implementation of source terms - combine all energy terms into one step?
-|/| Add debug comment flag?
+|X| Add debug comment flag?
 */
 
 
@@ -388,8 +389,8 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin) {
         ruser_meshblock_data[2](k,j,i) = v2;
         ruser_meshblock_data[3](k,j,i) = v3;
 
-        ruser_meshblock_data[4](k,j,i) = 0.0;
-        //ruser_meshblock_data[5](k,j,i) = 0.0;
+        ruser_meshblock_data[4](k,j,i) = PoverRBinary(rad,phi,z);
+        ruser_meshblock_data[5](k,j,i) = PoverRBinary(rad,phi,z);
         //ruser_meshblock_data[3](k,j,i) = DenProfileCyl(rad,phi,z);
       }
     }
@@ -525,7 +526,7 @@ static Real PoverR(const Real rad, const Real phi, const Real z) {
 
 static Real PoverRBinary(const Real rad, const Real phi, const Real z) {
   Real poverr = 0.0;
-  //Real phi_grav = 0.0;
+  Real phi_grav = 0.0;
   Real r = std::max(rs, std::sqrt(rad*rad+z*z));
   Real dmin = SIZE_MAX;
   
@@ -545,7 +546,8 @@ static Real PoverRBinary(const Real rad, const Real phi, const Real z) {
 
     dmin = std::min(dmin, d);
 
-    // Calculate gravitational potential
+    // Farris+ (2014) - Use gravitaional potential for binary as phi = -GM/r
+    phi_grav += -1*pn.M/std::sqrt(dx*dx + dy*dy + dz*dz + 4*rs*rs);
     //phi_grav += -1*pn.M/std::sqrt(dx*dx + dy*dy + dz*dz + 4*rs*rs);
 
     //Real r = std::sqrt(dx*dx + dy*dy + dz*dz + rs*rs);
@@ -555,10 +557,13 @@ static Real PoverRBinary(const Real rad, const Real phi, const Real z) {
   
   dmin = std::max(dmin,rs);
   //poverr = p0_over_r0*pow(rad/r0, pslope);
-  
-  poverr = p0_over_r0*pow(dmin/r0, pslope);
   //poverr = p0_over_r0*pow(r/r0, pslope);
-  //poverr = p0_over_r0*fabs(phi_grav);
+  //poverr = p0_over_r0*pow(dmin/r0, pslope);
+
+
+  // Farris+ (2014) solution
+  poverr = p0_over_r0*fabs(phi_grav);
+
   return poverr;
 }
 
@@ -739,13 +744,13 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         Real p_over_r = PoverRBinary(r,phi,z);
         //Real p_over_r = PoverR(r,phi,z);
 
+        /*
         Real drho = 0.0;
         Real dm1 = 0.0;
         Real dm2 = 0.0;
         Real dm3 = 0.0;
         Real dE = 0.0;
-
-
+        */
 
         Real Facc = 0.0;
         Real Fdamp = 0.0;
@@ -788,6 +793,7 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           Real d = std::sqrt(dx*dx + dy*dy + dz*dz);
 
           // Record minimum stellar distance
+          // Used in later source term blocks
           dmin = std::min(dmin, d);
 
           // Check if the current cell is accreting
@@ -846,17 +852,17 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         src[IM2] = dt*prim(IDN,k,j,i)*ax2;
         src[IM3] = dt*prim(IDN,k,j,i)*ax3;
 
-        //cons(IM1,k,j,i) += src[IM1];
-        //cons(IM2,k,j,i) += src[IM2];
-        //cons(IM3,k,j,i) += src[IM3];
+        cons(IM1,k,j,i) += src[IM1];
+        cons(IM2,k,j,i) += src[IM2];
+        cons(IM3,k,j,i) += src[IM3];
 
         // Update the gas energy
-        //if (NON_BAROTROPIC_EOS) {
-        //  src[IEN] = src[IM1]*prim(IM1,k,j,i) + src[IM2]*prim(IM2,k,j,i) + src[IM3]*prim(IM3,k,j,i);
-        //  cons(IEN,k,j,i) += src[IEN];
-        //}
+        if (NON_BAROTROPIC_EOS) {
+          src[IEN] = src[IM1]*prim(IM1,k,j,i) + src[IM2]*prim(IM2,k,j,i) + src[IM3]*prim(IM3,k,j,i);
+          cons(IEN,k,j,i) += src[IEN];
+        }
 
-
+        /*
         dm1 += prim(IDN,k,j,i)*ax1;
         dm2 += prim(IDN,k,j,i)*ax2;
         dm3 += prim(IDN,k,j,i)*ax3;
@@ -866,6 +872,7 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           dE += prim(IDN,k,j,i)*prim(IM1,k,j,i)*ax1 + prim(IDN,k,j,i)*prim(IM2,k,j,i)*ax2 + prim(IDN,k,j,i)*prim(IM3,k,j,i)*ax3;
         //  cons(IEN,k,j,i) += src[IEN];
         }
+        */
 
 
         /*=============================== Accretion ============================================*/
@@ -880,15 +887,15 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             // Mass removal timescale, t_rem = 2*d^2/(3*nu)
             //Real t_rem = 2.0*rs*rs*std::sqrt(1.0/r/r/r)/alpha/p_over_r/3.0;
 
-            //Real t_rem = 1.0;
-            //Real drho = cons(IDN,k,j,i)/t_rem;
+            Real tacc = 1.0;
+            Real drho = cons(IDN,k,j,i)/tacc;
 
-            Real t_acc = 2.0*rs*rs*std::sqrt(1.0/r/r/r)/alpha/p_over_r/3.0;
-            drho += -1.0*cons(IDN,k,j,i)/t_acc;
+            //Real tacc = 2.0*rs*rs*std::sqrt(1.0/r/r/r)/alpha/p_over_r/3.0;
+            //drho += -1.0*cons(IDN,k,j,i)/t_acc;
 
             // Update gas density
-            //cons(IDN,k,j,i) -= (dt/t_rem)*drho;
-            //cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
+            cons(IDN,k,j,i) -= (dt/tacc)*drho;
+            cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
           }
         }
 
@@ -904,7 +911,9 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
                 pmb->phydro->u(IEN,k,j,i) += 0.5*(SQR(pmb->phydro->u(IM1,k,j,i))+SQR(pmb->phydro->u(IM2,k,j,i)) + SQR(pmb->phydro->u(IM3,k,j,i)))/pmb->phydro->u(IDN,k,j,i);
           */
 
+
           // Cooling the gas with a cooling parameter Tc
+
           // Use cons() or pmb->phydro->u() ???
           // Calculate the internal energy of the gas E_int = Etot - KE
           Real eint = cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
@@ -915,18 +924,22 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           // Real pres_over_r = E_int*(gamma_gas-1.0)/cons(IDN,k,j,i);
           //Real dtr = std::max(Tc*2.0*PI/std::sqrt(gm0/rad/rad/rad), dt);   // Cooling with orbital distance Rcyl
           // Real dtr = std::max(Tc*2.0*PI/std::sqrt(1.0/r/r/r), dt);        // Cooling with orbital distance Rsph
-          Real dtcool = std::max(Tc*2.0*PI/std::sqrt(1.0/dmin/dmin/dmin), dt);  // Cooling with min. orbtial distance min(Rsph1, Rsph2)
-          //Real dE = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
+
+          Real dtcool = Tc * 2.0*PI/std::sqrt(1.0/dmin/dmin/dmin);  // Cooling with min. orbtial distance min(Rsph1, Rsph2)
+          dtcool = std::max(dtcool, dt);  // Cooling with min. orbtial distance min(Rsph1, Rsph2)
+
+          Real dE = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
 
           
           // Update the gas energy by a fraction of dE, determined by the fraction dt/dtr.
           //cons(IEN,k,j,i) -= (dt/dtr)*dE;
-          Real dEcool = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
-          dE += dEcool/dtcool;
+          cons(IEN,k,j,i) -= (dt/dtcool)*dE;
+          //Real dEcool = eint - p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
+          //dE += dEcool/dtcool;
 
 
           //pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = (dt/dtr)*dE;
-          pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = dEcool;
+          pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = dE;
 
         } // End of cooling block
 
@@ -949,10 +962,19 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
           }
 
           // Add a factor to damp out low density regions
-          Fdamp = std::max(Fdamp, 10.0*dfloor/cons(IDN,k,j,i) );
+          //Fdamp = (r_sph*r_sph - Rdamp_in*r_sph)/(Rdamp_out*Rdamp_out - Rdamp_in*Rdamp_out);
+          //Real rhodamp = dfloor/cons(IDN,k,j,i);
+
+          //Fdamp = std::max(Fdamp, 10.0*dfloor/cons(IDN,k,j,i) );
+          //if (rhodamp > 0.01)
+          //  Fdamp = 0.1;
+
+          //pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = Fdamp;
 
           // Only apply damping zone to regions > 8 times the binary radius
           if (r_sph > Rdamp_in) {
+          // Only apply damping to regions if Fdamp is positive.
+          //if (Fdamp > 0.0) {
             //Real rho_0 = DenProfileCyl(rad,phi,z);
             //VelProfileCyl(rad,phi,z,v1,v2,v3);
             //VelProfileBinary(pmb->pcoord,rad,phi,z,v1,v2,v3);
@@ -975,15 +997,15 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             
             // Calculate the change in hydro quantities as
             // du = u-u_0
-            //Real drho = cons(IDN,k,j,i)-rho_0;
-            //Real dm1 =  cons(IM1,k,j,i)-rho_0*v1;
-            //Real dm2 =  cons(IM2,k,j,i)-rho_0*v2;
-            //Real dm3 =  cons(IM3,k,j,i)-rho_0*v3;
+            Real drho = cons(IDN,k,j,i)-rho_0;
+            Real dm1 =  cons(IM1,k,j,i)-rho_0*v1;
+            Real dm2 =  cons(IM2,k,j,i)-rho_0*v2;
+            Real dm3 =  cons(IM3,k,j,i)-rho_0*v3;
 
-            Real drhodamp = cons(IDN,k,j,i)-rho_0;
-            Real dm1damp =  cons(IM1,k,j,i)-rho_0*v1;
-            Real dm2damp =  cons(IM2,k,j,i)-rho_0*v2;
-            Real dm3damp =  cons(IM3,k,j,i)-rho_0*v3;
+            //Real drhodamp = cons(IDN,k,j,i)-rho_0;
+            //Real dm1damp =  cons(IM1,k,j,i)-rho_0*v1;
+            //Real dm2damp =  cons(IM2,k,j,i)-rho_0*v2;
+            //Real dm3damp =  cons(IM3,k,j,i)-rho_0*v3;
 
             //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) 
                   //  + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i) 
@@ -992,15 +1014,15 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
             // Update the conserved variables
             // u = u - du
             
-            //cons(IDN,k,j,i) -= (dt/dtdamp)*drho*Fdamp;
-            //cons(IM1,k,j,i) -= (dt/dtdamp)*dm1*Fdamp;
-            //cons(IM2,k,j,i) -= (dt/dtdamp)*dm2*Fdamp;
-            //cons(IM3,k,j,i) -= (dt/dtdamp)*dm3*Fdamp;
+            cons(IDN,k,j,i) -= (dt/dtdamp)*drho*Fdamp;
+            cons(IM1,k,j,i) -= (dt/dtdamp)*dm1*Fdamp;
+            cons(IM2,k,j,i) -= (dt/dtdamp)*dm2*Fdamp;
+            cons(IM3,k,j,i) -= (dt/dtdamp)*dm3*Fdamp;
 
-            //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
-            //        + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i);
-            Real dEdamp =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
+            Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
                     + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i);
+            //Real dEdamp =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i))
+            //        + SQR(cons(IM3,k,j,i)) )/cons(IDN,k,j,i);
 
                     //- p_over_r/(gamma_gas-1.0)*cons(IDN,k,j,i);
             //Real dE =   cons(IEN,k,j,i) - 0.5*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) 
@@ -1009,20 +1031,20 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
 
             //cons(IEN,k,j,i) -= (dt/dtdamp)*dE*Fdamp;
 
-
+            /*
             //drho += -1.0*(cons(IDN,k,j,i)-rho_0)*Fdamp/dtdamp;
             drho += -1.0*drhodamp*Fdamp/dtdamp;
             dm1 += -1.0*dm1damp*Fdamp/dtdamp;
             dm2 += -1.0*dm2damp*Fdamp/dtdamp;
             dm3 += -1.0*dm3damp*Fdamp/dtdamp;
             dE += -1.0*dEdamp*Fdamp/dtdamp;
+            */
                   
           }
 
         }  // End of damping block
-        
+        /*
         // Update source variables
-
         // density
         cons(IDN,k,j,i) += dt*drho;
         cons(IDN,k,j,i) = std::max(cons(IDN,k,j,i), dfloor);
@@ -1034,7 +1056,7 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
 
         // energy
         cons(IEN,k,j,i) += dt*dE;
-
+        */
 
 
         // USER DATA DEBUG: Record data to user arrays for output (after updating values)
@@ -1043,7 +1065,8 @@ void UserSourceTerms(MeshBlock *pmb, const Real time, const Real dt, const Athen
         //pmb->ruser_meshblock_data[2](k-(pmb->ks),j-(pmb->js),i-(pmb->is)) = Facc;
 
         //pmb->ruser_meshblock_data[0](k,j,i) = r;
-        pmb->ruser_meshblock_data[4](k-pmb->ks,j-pmb->js,i-pmb->is) = Fdamp;
+        pmb->ruser_meshblock_data[4](k-pmb->ks,j-pmb->js,i-pmb->is) = p_over_r;
+        //pmb->ruser_meshblock_data[5](k-pmb->ks,j-pmb->js,i-pmb->is) = dE;
         //pmb->ruser_meshblock_data[2](k,j,i) = Facc;
         
         
